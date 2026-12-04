@@ -322,7 +322,7 @@
                 btn.disabled = true;
 
                 try {
-                    let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
+                    let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -340,14 +340,33 @@
                         })
                     });
 
-                    let data = await response.json();
-                    if (data.error) {
-                        throw new Error(data.error.message || 'خطأ من الخادم');
+                    let data;
+                    const rawResponse = await response.text();
+                    try {
+                        data = JSON.parse(rawResponse);
+                    } catch (_) {
+                        throw new Error(`استجابة غير مفهومة من Google (HTTP ${response.status}).`);
                     }
-
-                    let textResult = data.candidates[0].content.parts[0].text;
-                    let cleanJson = textResult.replace(/```json/g, '').replace(/```/g, '').trim();
-                    let items = JSON.parse(cleanJson);
+                    if (!response.ok || data.error) {
+                        const apiMessage = data.error?.message || response.statusText || 'خطأ من الخادم';
+                        throw new Error(`Google API HTTP ${response.status}: ${apiMessage}`);
+                    }
+                    const candidate = data.candidates?.[0];
+                    if (!candidate?.content?.parts?.length) {
+                        const reason = candidate?.finishReason || data.promptFeedback?.blockReason || 'لم يُرجع النموذج محتوى';
+                        throw new Error(`لم تصل نتيجة تحليل صالحة: ${reason}`);
+                    }
+                    let textResult = candidate.content.parts.map(part => part.text || '').join('').trim();
+                    let cleanJson = textResult.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+                    let items;
+                    try {
+                        items = JSON.parse(cleanJson);
+                    } catch (_) {
+                        throw new Error('وصل رد من Gemini لكنه ليس JSON صالحاً. أعد تصوير الكشف بوضوح.');
+                    }
+                    if (!Array.isArray(items)) {
+                        throw new Error('صيغة نتيجة التحليل غير صحيحة؛ المتوقع قائمة بالحركات.');
+                    }
 
                     let dateStr = getFormattedDayAndDate();
 
@@ -365,8 +384,9 @@
                     saveData();
                     alert('تم استخراج الحركات وإضافتها بنجاح من الصورة!');
                 } catch (e) {
-                    console.error(e);
-                    alert('حدث خطأ أثناء تحليل الصورة. تأكد من صحة مفتاح API واتصال الإنترنت.');
+                    console.error('Gemini receipt analysis error:', e);
+                    const message = e?.message || 'خطأ غير معروف';
+                    alert('تعذر تحليل الصورة. التفاصيل: ' + message.slice(0, 500));
                 } finally {
                     btn.innerText = 'تحليل الكشف واستخراج الحسابات';
                     btn.disabled = false;
